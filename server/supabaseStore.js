@@ -71,11 +71,34 @@ function endpoint(table) {
 }
 
 async function request(url, options = {}, table = "database") {
-  const response = await fetch(url, {
-    ...options,
-    headers: headers(options.headers),
-    signal: AbortSignal.timeout(30000),
-  });
+  let response;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers: headers(options.headers),
+        signal: AbortSignal.timeout(30000),
+      });
+      break;
+    } catch (error) {
+      const causes = [error];
+      const seen = new Set();
+      let transient = false;
+      while (causes.length) {
+        const cause = causes.pop();
+        if (!cause || seen.has(cause)) continue;
+        seen.add(cause);
+        if (["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"].includes(cause.code)) {
+          transient = true;
+          break;
+        }
+        if (cause.cause) causes.push(cause.cause);
+        if (Array.isArray(cause.errors)) causes.push(...cause.errors);
+      }
+      if (!transient || attempt >= 2) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+    }
+  }
   if (!response.ok) {
     let code = "";
     try { code = (await response.json()).code || ""; } catch {}

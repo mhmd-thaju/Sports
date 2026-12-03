@@ -34,8 +34,8 @@ function Panel({ pin }: { pin: string }) {
   const [activeCategory, setActiveCategory] = useState<"Athletics" | "Games">("Athletics");
   const [activeGender, setActiveGender] = useState<"Boys" | "Girls">("Boys");
 
-  // Results publishing manual inputs: eventId -> comma-separated reg numbers
-  const [manual, setManual] = useState<Record<string, string>>({});
+  // Results publishing manual inputs: eventId -> ordered participant/team selections
+  const [manual, setManual] = useState<Record<string, string[]>>({});
   const [msg, setMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
   // Event modal/form state
@@ -158,8 +158,11 @@ function Panel({ pin }: { pin: string }) {
 
   // Publish / Unpublish results
   const publishPlaces = (eid: string) => {
-    const raw = manual[eid];
-    const places = raw ? raw.split(",").map((x) => x.trim()).filter(Boolean) : undefined;
+    const places = (manual[eid] || []).filter(Boolean);
+    if (!places.length) {
+      flash("Select at least one place before publishing.", true);
+      return;
+    }
     api("/publish/" + eid, { places }, pin)
       .then(() => flash("Podium published successfully ✓"))
       .catch((e) => flash(e.message, true));
@@ -994,11 +997,11 @@ function Panel({ pin }: { pin: string }) {
                     {submission && !result && (
                       <div className="card" style={{ marginTop: "8px", padding: "8px 12px", background: "#f0fdf4" }}>
                         <strong className="ok">Judge results ready to publish</strong>
-                        <div className="muted">Submitted by {submission.judge} · {submission.positions.length} {teamEvent ? "teams" : "participants"} ranked</div>
-                        {submission.positions.slice(0, e.category === "Games" ? 4 : 3).map((place: any, index: number) => {
+                        <div className="muted">Submitted by {submission.judge} · {submission.positions.length} places assigned</div>
+                        {submission.positions.slice(0, e.category === "Games" ? 4 : 3).map((place: any) => {
                           const participant = eventRegs.find((registration) => registration.reg === place.reg);
                           const label = teamEvent ? `${place.reg} Team` : participant?.name || place.reg;
-                          return <div key={place.reg}>{placeLabels[index]}: <strong>{label}</strong></div>;
+                          return <div key={`${place.reg}-${place.position}`}>{placeLabels[place.position - 1]}: <strong>{label}</strong></div>;
                         })}
                       </div>
                     )}
@@ -1025,13 +1028,60 @@ function Panel({ pin }: { pin: string }) {
                         </button>
                       ) : (
                         <>
-                          <input
-                            placeholder={`1st, 2nd, 3rd${e.category === "Games" ? ", 4th" : ""} (${teamEvent ? "House names" : "Reg Nos"})`}
-                            value={manual[e.id] || ""}
-                            onChange={(x) => setManual({ ...manual, [e.id]: x.target.value })}
-                            style={{ width: "190px" }}
-                            aria-label={`Enter winners for ${e.name}`}
-                          />
+                          <p className="muted" style={{ maxWidth: "220px", margin: 0, fontSize: "0.78rem" }}>
+                            {teamEvent
+                              ? "Select teams in place order. A house/team may earn multiple places."
+                              : "Select registered participants in place order."}
+                          </p>
+                          <div style={{ display: "grid", gap: "6px", minWidth: "220px" }}>
+                            {Array.from({ length: e.category === "Games" ? 4 : 3 }, (_, index) => {
+                              const place = index + 1;
+                              const teamOptions = eventRegs.length
+                                ? [...new Set(eventRegs.map((registration) => registration.house))]
+                                : currentTeams;
+                              const options = teamEvent
+                                ? teamOptions.map((house) => ({ value: house, label: house }))
+                                : eventRegs.map((registration) => ({
+                                    value: registration.reg,
+                                    label: `${registration.reg} · ${registration.name}`,
+                                  }));
+                              return (
+                                <label key={place} style={{ margin: 0 }}>
+                                  {placeLabels[index]} place
+                                  <select
+                                    value={manual[e.id]?.[index] || ""}
+                                    disabled={index > 0 && !manual[e.id]?.[index - 1]}
+                                    onChange={(event) => {
+                                      const value = event.target.value;
+                                      setManual((current) => {
+                                        const selections = [...(current[e.id] || [])];
+                                        selections[index] = value;
+                                        if (!value) selections.fill("", index + 1);
+                                        return { ...current, [e.id]: selections };
+                                      });
+                                    }}
+                                    aria-label={`${placeLabels[index]} place for ${e.name}`}
+                                  >
+                                    <option value="">Select {teamEvent ? "house/team" : "participant"}…</option>
+                                    {options.map((option) => {
+                                      const selectedElsewhere = (manual[e.id] || []).some(
+                                        (value, selectedIndex) => selectedIndex !== index && value === option.value
+                                      );
+                                      return (
+                                        <option
+                                          key={option.value}
+                                          value={option.value}
+                                          disabled={!teamEvent && selectedElsewhere}
+                                        >
+                                          {option.label}
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                </label>
+                              );
+                            })}
+                          </div>
                           <button className="btn sm" onClick={() => publishPlaces(e.id)}>
                             Publish Manually
                           </button>

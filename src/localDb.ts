@@ -310,13 +310,13 @@ export function loadLocalDb(): TournamentDb {
       parsed.config.categoryPoints = { ...parsed.config.categoryPoints, Games: [10, 6, 0] };
       updated = true;
     }
-    // Keep only the 30 standard items from Sportsitem.txt.
+    // Keep the standard events in canonical order and retain admin-created events.
     if (!Array.isArray(parsed.auditLogs)) {
       parsed.auditLogs = [];
       updated = true;
     }
     const existing = new Map(parsed.events.map((event) => [event.id, event]));
-    const cleaned = SPORTSITEM_EVENTS.map((standard) => {
+    const cleanedDefaults = SPORTSITEM_EVENTS.map((standard) => {
       const stored = existing.get(standard.id);
       if (!stored) {
         updated = true;
@@ -343,6 +343,10 @@ export function loadLocalDb(): TournamentDb {
       }
       return canonical;
     });
+    const customEvents = parsed.events.filter(
+      (event) => event && !SPORTSITEM_EVENTS.some((standard) => standard.id === event.id)
+    );
+    const cleaned = [...cleanedDefaults, ...customEvents];
 
     if (updated || cleaned.length !== parsed.events.length || parsed.events.some((event) => !existing.has(event.id))) {
       parsed.events = cleaned;

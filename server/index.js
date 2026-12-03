@@ -111,7 +111,7 @@ export const defaultEvents = [
 
 function canonicalizeEvents(events) {
   const stored = new Map((Array.isArray(events) ? events : []).map((event) => [event.id, event]));
-  return defaultEvents.map((standard) => {
+  const canonicalDefaults = defaultEvents.map((standard) => {
     const event = stored.get(standard.id);
     const storedPoints =
       standard.category === "Games" && JSON.stringify(event?.points) === JSON.stringify([10, 5, 2])
@@ -128,6 +128,10 @@ function canonicalizeEvents(events) {
         }
       : { ...standard, points: [...standard.points] };
   });
+  const customEvents = (Array.isArray(events) ? events : []).filter(
+    (event) => event && !defaultEvents.some((standard) => standard.id === event.id)
+  );
+  return [...canonicalDefaults, ...customEvents];
 }
 
 let db = {
@@ -192,6 +196,7 @@ for (const submission of Object.values(db.judgeSubmissions)) {
 }
 
 let persistenceQueue = Promise.resolve();
+let lastKnownGoodDb;
 
 export const save = async () => {
   if (SUPABASE_MODE) {
@@ -206,13 +211,20 @@ export const save = async () => {
     persistenceQueue = next;
     try {
       await next;
+      lastKnownGoodDb = JSON.parse(JSON.stringify(snapshot));
     } catch (error) {
       try {
         db = await loadSupabaseDatabase();
+        lastKnownGoodDb = JSON.parse(JSON.stringify(db));
       } catch (reloadError) {
         console.error("Could not reload Supabase state after a failed write:", reloadError.message);
+        if (lastKnownGoodDb) db = JSON.parse(JSON.stringify(lastKnownGoodDb));
       }
-      throw error;
+      const persistenceError = new Error("Supabase is temporarily unavailable; this change was not saved.");
+      persistenceError.code = "SUPABASE_PERSISTENCE_FAILED";
+      persistenceError.statusCode = 503;
+      persistenceError.cause = error;
+      throw persistenceError;
     }
     return;
   }
@@ -254,7 +266,7 @@ const auth = (role) => (q, s, n) => {
   };
   n();
 };
-const bad = (s, m) => s.status(400).json({ error: m });
+const bad = (s, m, status = 400) => s.status(status).json({ error: m });
 const norm = (v) => String(v || "").trim().toUpperCase();
 const isImageDataUrl = (value) => /^data:image\/[a-z0-9.+-]+;base64,/i.test(String(value || ""));
 
@@ -291,6 +303,7 @@ export async function initializeDatabase() {
   validateStorageConfig();
   if (!SUPABASE_MODE) return;
   db = await loadSupabaseDatabase();
+  lastKnownGoodDb = JSON.parse(JSON.stringify(db));
   for (const submission of Object.values(db.judgeSubmissions)) {
     if (submission && typeof submission === "object") submission.judge = JUDGE_NAME;
   }
@@ -1361,9 +1374,18 @@ app.get("/api/student/:reg", (q, s) => {
 app.get("/api/entries/:eid", auth("judge"), (q, s) => {
   const entries = getJudgeEntries(q.params.eid);
   const submission = db.judgeSubmissions[q.params.eid] || null;
-  const positions = new Map((submission?.positions || []).map((item) => [item.reg, item.position]));
+  const positions = new Map();
+  for (const item of submission?.positions || []) {
+    const assigned = positions.get(item.reg) || [];
+    assigned.push(item.position);
+    positions.set(item.reg, assigned);
+  }
   s.json({
-    entries: entries.map((entry) => ({ ...entry, position: positions.get(entry.reg) || "" })),
+    entries: entries.map((entry) => ({
+      ...entry,
+      position: positions.get(entry.reg)?.[0] || "",
+      positions: positions.get(entry.reg) || [],
+    })),
     submission,
     published: Boolean(db.results[q.params.eid]),
   });
@@ -1375,10 +1397,12 @@ app.post("/api/judge/submit/:eid", auth("judge"), async (q, s) => {
   const event = db.events.find((item) => item.id === eventId);
   if (!event) return bad(s, "Event not found");
   const isGamesEvent = event.category === "Games";
+  const isTeamEvent = isGamesEvent || isRelayEvent(event);
   const entries = getJudgeEntries(eventId);
   if (!entries.length) return bad(s, "No registered participants or teams are available to rank");
   const positions = q.body?.positions;
-  if (!Array.isArray(positions) || (isGamesEvent ? positions.length < 2 || positions.length > Math.min(4, entries.length) : positions.length !== entries.length)) {
+  const maxTeamPositions = isGamesEvent ? 4 : 3;
+  if (!Array.isArray(positions) || (isTeamEvent ? positions.length < 2 || positions.length > maxTeamPositions : positions.length !== entries.length)) {
     return bad(s, "Assign a position to every participant or team before submitting");
   }
 
@@ -1388,13 +1412,13 @@ app.post("/api/judge/submit/:eid", auth("judge"), async (q, s) => {
   const sequentialGameRanks = [...ranks].sort((a, b) => a - b).every((rank, index) => rank === index + 1);
   if (
     regs.some((reg) => !allowed.has(reg)) ||
-    new Set(regs).size !== positions.length ||
-    ranks.some((rank) => !Number.isInteger(rank) || rank < 1 || rank > (isGamesEvent ? Math.min(4, entries.length) : entries.length)) ||
+    (!isTeamEvent && new Set(regs).size !== positions.length) ||
+    ranks.some((rank) => !Number.isInteger(rank) || rank < 1 || rank > (isTeamEvent ? maxTeamPositions : entries.length)) ||
     new Set(ranks).size !== positions.length ||
-    (isGamesEvent && (!ranks.includes(1) || !ranks.includes(2) || !sequentialGameRanks))
+    (isTeamEvent && (!ranks.includes(1) || !ranks.includes(2) || !sequentialGameRanks))
   ) {
     return bad(s, isGamesEvent
-      ? "Games results require unique 1st and 2nd; optional 3rd and 4th places must be consecutive"
+      ? "Games results require 1st and 2nd; optional 3rd and 4th places must be consecutive"
       : "Positions must rank every listed entry once, from 1 to the number of participants");
   }
 
@@ -1768,34 +1792,41 @@ app.post("/api/admin/points", auth("admin"), async (q, s) => {
 // Add or Edit Event (split by Category: Athletics/Games and Gender: Boys/Girls)
 app.post("/api/admin/event", auth("admin"), async (q, s) => {
   const { id, name, category, gender, type, points } = q.body;
-  if (!name || !String(name).trim()) return bad(s, "Event name is required");
-  const validCategory = category === "Games" ? "Games" : "Athletics";
-  const validGender = String(gender).toLowerCase().includes("girl") || String(gender).toLowerCase().includes("women") ? "Girls" : "Boys";
-  const standard = defaultEvents.find((e) => e.id === id) ||
-    defaultEvents.find((e) =>
-      e.name.toLowerCase() === String(name).trim().toLowerCase() &&
-      e.category === validCategory &&
-      e.gender === validGender
-    );
-  if (!standard) return bad(s, "Only the events listed in Sportsitem.txt can be added");
+  const eventName = String(name || "").trim();
+  if (!eventName) return bad(s, "Event name is required");
+  if (!["Athletics", "Games"].includes(category)) return bad(s, "Choose Athletics or Games as the event category");
+  if (!["Boys", "Girls", "Mixed"].includes(gender)) return bad(s, "Choose a valid event division");
+  const existing = id ? db.events.find((event) => event.id === String(id)) : null;
+  const slug = eventName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const eventId = existing?.id || `${category === "Games" ? "game" : "ath"}-${slug || randomUUID()}-${String(gender).toLowerCase()}`;
+  if (!existing && db.events.some((event) => event.id === eventId)) {
+    return bad(s, "An event with a similar name and division already exists");
+  }
+  if (db.events.some((event) =>
+    event.id !== eventId &&
+    event.name.toLowerCase() === eventName.toLowerCase() &&
+    event.category === category &&
+    event.gender === gender
+  )) {
+    return bad(s, "An event with this name and division already exists");
+  }
 
   const eventPoints =
     Array.isArray(points) && points.length >= 3
       ? points.map(Number)
-      : db.config.categoryPoints?.[validCategory] || (validCategory === "Games" ? [10, 6, 0] : [5, 3, 1]);
-
-  const existingIndex = db.events.findIndex((e) => e.id === standard.id);
-  const eventId = standard.id;
+      : db.config.categoryPoints?.[category] || (category === "Games" ? [10, 6, 0] : [5, 3, 1]);
 
   const eventObj = {
     id: eventId,
-    name: standard.name,
-    category: standard.category,
-    gender: standard.gender,
-    type: type || standard.type,
+    name: defaultEvents.find((event) => event.id === eventId)?.name || eventName,
+    category: defaultEvents.find((event) => event.id === eventId)?.category || category,
+    gender: defaultEvents.find((event) => event.id === eventId)?.gender || gender,
+    type: String(type || existing?.type || (category === "Games" ? "team" : "track")),
     points: eventPoints,
+    ...(existing?.registrationOpen === false ? { registrationOpen: false } : {}),
   };
 
+  const existingIndex = db.events.findIndex((event) => event.id === eventId);
   if (existingIndex >= 0) {
     db.events[existingIndex] = { ...db.events[existingIndex], ...eventObj };
   } else {
@@ -1923,7 +1954,8 @@ app.post("/api/publish/:eid", auth("admin"), async (q, s) => {
   }
 
   if (!places.length) return bad(s, "No judge submission or podium positions are available to publish");
-  if (event.category === "Games" || isRelayEvent(event)) {
+  const isTeamEvent = event.category === "Games" || isRelayEvent(event);
+  if (isTeamEvent) {
     places = places.map((place) =>
       db.regs.find((registration) => registration.eventId === eid && norm(registration.reg) === norm(place))?.house ||
       (db.config.houses || []).find((house) => norm(house) === norm(place)) ||
@@ -1931,7 +1963,7 @@ app.post("/api/publish/:eid", auth("admin"), async (q, s) => {
     );
   }
   places = places.map(norm).filter(Boolean);
-  if (new Set(places).size !== places.length) return bad(s, "Each podium position must be assigned to a different participant or team");
+  if (!isTeamEvent && new Set(places).size !== places.length) return bad(s, "Each podium position must be assigned to a different participant or team");
   const validEntries = new Set(getJudgeEntries(eid).map((entry) => norm(entry.reg)));
   if (places.some((place) => !validEntries.has(norm(place)))) {
     return bad(s, "Choose registered participants or teams for the podium");
@@ -1956,7 +1988,7 @@ app.post("/api/unregister/:id", auth("admin"), async (q, s) => {
     const registrations = getRegistrationsToDelete([q.params.id]);
     s.json(await removeRegistrations(registrations));
   } catch (error) {
-    return bad(s, error.message);
+    return bad(s, error.message, error.code === "SUPABASE_PERSISTENCE_FAILED" ? 503 : 400);
   }
 });
 
@@ -1965,7 +1997,7 @@ app.post("/api/admin/unregister-bulk", auth("admin"), async (q, s) => {
     const registrations = getRegistrationsToDelete(q.body?.ids);
     s.json(await removeRegistrations(registrations));
   } catch (error) {
-    return bad(s, error.message);
+    return bad(s, error.message, error.code === "SUPABASE_PERSISTENCE_FAILED" ? 503 : 400);
   }
 });
 
@@ -1976,7 +2008,7 @@ app.post("/api/captain/unregister/:id", async (q, s) => {
     const registrations = getRegistrationsToDelete([q.params.id], captain.house);
     s.json(await removeRegistrations(registrations));
   } catch (error) {
-    return bad(s, error.message);
+    return bad(s, error.message, error.code === "SUPABASE_PERSISTENCE_FAILED" ? 503 : 400);
   }
 });
 
@@ -1987,7 +2019,7 @@ app.post("/api/captain/unregister-bulk", async (q, s) => {
     const registrations = getRegistrationsToDelete(q.body?.ids, captain.house);
     s.json(await removeRegistrations(registrations));
   } catch (error) {
-    return bad(s, error.message);
+    return bad(s, error.message, error.code === "SUPABASE_PERSISTENCE_FAILED" ? 503 : 400);
   }
 });
 
@@ -2022,6 +2054,12 @@ if (fs.existsSync(dist)) {
   app.use(express.static(dist));
   app.get(/^\/(?!api).*/, (_q, s) => s.sendFile(path.join(dist, "index.html")));
 }
+
+app.use((error, _q, s, next) => {
+  if (error?.code !== "SUPABASE_PERSISTENCE_FAILED") return next(error);
+  console.error("Supabase persistence failed:", error.cause?.message || error.message);
+  return s.status(503).json({ error: error.message });
+});
 
 const PORT = process.env.PORT || 3001;
 if (!process.env.TEST && process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

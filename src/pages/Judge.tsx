@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { usePoll } from "../hooks";
 import PinGate from "../components/PinGate";
+import { isRelayEvent } from "../localDb";
 
 function ordinal(position: number): string {
   const suffix = position % 100 >= 11 && position % 100 <= 13
@@ -14,12 +15,14 @@ function Board({ pin, judge }: { pin: string; judge: string }) {
   const cfg = usePoll("/config", 5000);
   const [eid, setEid] = useState("");
   const [rows, setRows] = useState<any[]>([]);
-  const [positions, setPositions] = useState<Record<string, string>>({});
+  const [positions, setPositions] = useState<Record<string, string[]>>({});
   const [submission, setSubmission] = useState<any>(null);
   const [published, setPublished] = useState(false);
   const [msg, setMsg] = useState("");
   const selectedEvent = (cfg?.events || []).find((event: any) => event.id === eid);
   const isGamesEvent = selectedEvent?.category === "Games";
+  const isTeamEvent = isGamesEvent || (selectedEvent ? isRelayEvent(selectedEvent) : false);
+  const maxTeamPositions = isGamesEvent ? 4 : 3;
 
   const load = async () => {
     if (!eid) {
@@ -32,7 +35,12 @@ function Board({ pin, judge }: { pin: string; judge: string }) {
       const result = await api("/entries/" + eid, undefined, pin, judge);
       const entries = Array.isArray(result.entries) ? result.entries : [];
       setRows(entries);
-      setPositions(Object.fromEntries(entries.map((entry: any) => [entry.reg, entry.position ? String(entry.position) : ""])));
+      setPositions(Object.fromEntries(entries.map((entry: any) => [
+        entry.reg,
+        Array.isArray(entry.positions)
+          ? entry.positions.map(String)
+          : entry.position ? [String(entry.position)] : [],
+      ])));
       setSubmission(result.submission || null);
       setPublished(Boolean(result.published));
       setMsg("");
@@ -47,27 +55,28 @@ function Board({ pin, judge }: { pin: string; judge: string }) {
 
   const submitResults = async () => {
     if (published) return;
-    const ranked = rows
-      .filter((row) => !isGamesEvent || Boolean(positions[row.reg]))
-      .map((row) => ({ reg: row.reg, position: Number(positions[row.reg]) }));
+    const ranked = rows.flatMap((row) =>
+      (positions[row.reg] || []).map((position) => ({ reg: row.reg, position: Number(position) }))
+    );
     const ranks = ranked.map((entry) => entry.position);
     const nonSequentialGamesRanking = [...ranks].sort((a, b) => a - b).some((rank, index) => rank !== index + 1);
-    const invalidGamesRanking = isGamesEvent && (
+    const invalidTeamRanking = isTeamEvent && (
       ranked.length < 2 ||
       !ranks.includes(1) ||
       !ranks.includes(2) ||
-      ranked.some((entry) => !Number.isInteger(entry.position) || entry.position < 1 || entry.position > Math.min(4, rows.length)) ||
+      ranked.some((entry) => !Number.isInteger(entry.position) || entry.position < 1 || entry.position > maxTeamPositions) ||
       new Set(ranks).size !== ranked.length ||
       nonSequentialGamesRanking
     );
-    const invalidOtherRanking = !isGamesEvent && (
+    const invalidOtherRanking = !isTeamEvent && (
       !rows.length ||
+      ranked.length !== rows.length ||
       ranked.some((entry) => !Number.isInteger(entry.position) || entry.position < 1 || entry.position > rows.length) ||
       new Set(ranks).size !== rows.length
     );
-    if (invalidGamesRanking || invalidOtherRanking) {
-      setMsg(isGamesEvent
-        ? "Select 1st and 2nd. 3rd and 4th are optional, but must be assigned in order; they receive no points."
+    if (invalidTeamRanking || invalidOtherRanking) {
+      setMsg(isTeamEvent
+        ? `Select 1st and 2nd. Later places are optional, must be consecutive, and can be assigned to the same team.`
         : "Assign a unique position to every participant or team before submitting.");
       return;
     }
@@ -110,7 +119,7 @@ function Board({ pin, judge }: { pin: string; judge: string }) {
         </p>
       )}
       {published && <p className="muted" role="status">Results are published. Ask an admin to unpublish this event before changing placings.</p>}
-      {isGamesEvent && <p className="muted">Games: 1st and 2nd are required. 3rd and 4th are optional, in order, and receive no points.</p>}
+      {isTeamEvent && <p className="muted">1st and 2nd are required. Later places are optional and can be assigned to the same team.</p>}
 
       {rows.map((r) => (
         <div className="row" key={r.reg}>
@@ -120,25 +129,58 @@ function Board({ pin, judge }: { pin: string; judge: string }) {
               ({r.reg} · {r.house}{r.members ? ` · ${r.members} team members` : ""})
             </small>
           </span>
-          <label style={{ minWidth: "180px", margin: 0 }}>
-            Position
-            <select
-              value={positions[r.reg] || ""}
-              disabled={published}
-              onChange={(e) => setPositions((current) => ({ ...current, [r.reg]: e.target.value }))}
-              aria-label={"Position for " + r.name}
-            >
-              <option value="">Select position…</option>
-              {Array.from({ length: isGamesEvent ? Math.min(4, rows.length) : rows.length }, (_, index) => index + 1).map((position) => {
-                const takenByAnother = Object.entries(positions).some(([reg, value]) => reg !== r.reg && Number(value) === position);
-                return (
-                  <option key={position} value={position} disabled={takenByAnother || (isGamesEvent && position === 4 && !Object.values(positions).some((value) => Number(value) === 3))}>
-                    {ordinal(position)}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
+          {isTeamEvent ? (
+            <fieldset style={{ minWidth: "220px", margin: 0, padding: "6px 10px", border: "1px solid var(--line)", borderRadius: "8px" }}>
+              <legend>Positions for {r.house}</legend>
+              <div className="flex-gap">
+                {Array.from({ length: maxTeamPositions }, (_, index) => index + 1).map((position) => {
+                  const value = String(position);
+                  const selected = (positions[r.reg] || []).includes(value);
+                  const takenByAnother = rows.some((other) =>
+                    other.reg !== r.reg && (positions[other.reg] || []).includes(value)
+                  );
+                  const missingPreviousPlace = position === 4 &&
+                    !Object.values(positions).some((assigned) => assigned.includes("3"));
+                  return (
+                    <label key={position} style={{ display: "inline-flex", alignItems: "center", gap: "4px", margin: 0 }}>
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        disabled={published || (takenByAnother && !selected) || missingPreviousPlace}
+                        onChange={() => setPositions((current) => {
+                          const assigned = current[r.reg] || [];
+                          return {
+                            ...current,
+                            [r.reg]: selected
+                              ? assigned.filter((item) => item !== value)
+                              : [...assigned, value],
+                          };
+                        })}
+                        aria-label={`${ordinal(position)} place for ${r.name}`}
+                      />
+                      {ordinal(position)}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          ) : (
+            <label style={{ minWidth: "180px", margin: 0 }}>
+              Position
+              <select
+                value={(positions[r.reg] || [])[0] || ""}
+                disabled={published}
+                onChange={(e) => setPositions((current) => ({ ...current, [r.reg]: e.target.value ? [e.target.value] : [] }))}
+                aria-label={"Position for " + r.name}
+              >
+                <option value="">Select position…</option>
+                {Array.from({ length: rows.length }, (_, index) => index + 1).map((position) => {
+                  const takenByAnother = Object.entries(positions).some(([reg, values]) => reg !== r.reg && values.includes(String(position)));
+                  return <option key={position} value={position} disabled={takenByAnother}>{ordinal(position)}</option>;
+                })}
+              </select>
+            </label>
+          )}
         </div>
       ))}
 

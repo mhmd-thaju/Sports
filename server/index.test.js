@@ -88,6 +88,38 @@ test("role identities and requested activity appear in the protected audit log",
   });
   assert.equal(updatedEvent.response.status, 200);
 
+  const createdAthleticsEvent = await request("/admin/event", {
+    method: "POST",
+    pin: process.env.ADMIN_PIN,
+    body: { name: "Javelin Exhibition", category: "Athletics", gender: "Boys", type: "field", points: [5, 3, 1] },
+  });
+  assert.equal(createdAthleticsEvent.response.status, 200);
+  assert.equal(createdAthleticsEvent.data.event.id, "ath-javelin-exhibition-boys");
+
+  const createdGamesEvent = await request("/admin/event", {
+    method: "POST",
+    pin: process.env.ADMIN_PIN,
+    body: { name: "House Relay Challenge", category: "Games", gender: "Boys", type: "team", points: [10, 6, 0] },
+  });
+  assert.equal(createdGamesEvent.response.status, 200);
+  assert.equal(createdGamesEvent.data.event.id, "game-house-relay-challenge-boys");
+  assert.ok(JSON.parse(fs.readFileSync(dbPath, "utf8")).events.some((event) => event.id === createdGamesEvent.data.event.id));
+
+  const duplicateGamesEvent = await request("/admin/event", {
+    method: "POST",
+    pin: process.env.ADMIN_PIN,
+    body: { name: "House Relay Challenge", category: "Games", gender: "Boys", type: "team" },
+  });
+  assert.equal(duplicateGamesEvent.response.status, 400);
+
+  const runnerUpHouse = "BA Economics";
+  const updatedHouses = await request("/admin/teams", {
+    method: "POST",
+    pin: process.env.ADMIN_PIN,
+    body: { houses: [house, runnerUpHouse] },
+  });
+  assert.equal(updatedHouses.response.status, 200);
+
   const judgeSubmission = await request("/judge/submit/ath-100m-boys", {
     method: "POST",
     pin: process.env.JUDGE_PIN,
@@ -100,6 +132,40 @@ test("role identities and requested activity appear in the protected audit log",
     },
   });
   assert.equal(judgeSubmission.response.status, 200);
+
+  const teamPodiumCases = [
+    [{ reg: house, position: 1 }, { reg: house, position: 2 }, { reg: runnerUpHouse, position: 3 }],
+    [{ reg: runnerUpHouse, position: 1 }, { reg: house, position: 2 }, { reg: house, position: 3 }],
+    [{ reg: house, position: 1 }, { reg: runnerUpHouse, position: 2 }, { reg: house, position: 3 }],
+    [{ reg: house, position: 1 }, { reg: house, position: 2 }, { reg: house, position: 3 }],
+  ];
+  let teamEventSubmission;
+  for (const positions of teamPodiumCases) {
+    teamEventSubmission = await request(`/judge/submit/${createdGamesEvent.data.event.id}`, {
+      method: "POST",
+      pin: process.env.JUDGE_PIN,
+      body: { positions },
+    });
+    assert.equal(teamEventSubmission.response.status, 200);
+  }
+  assert.equal(teamEventSubmission.data.submission.positions.length, 3);
+
+  const publishedTeamEvent = await request(`/publish/${createdGamesEvent.data.event.id}`, {
+    method: "POST",
+    pin: process.env.ADMIN_PIN,
+    body: {},
+  });
+  assert.equal(publishedTeamEvent.response.status, 200);
+  const publishedState = await request("/state");
+  assert.deepEqual(
+    publishedState.data.results[createdGamesEvent.data.event.id].places.map((place) => place.house),
+    [house, house, house]
+  );
+  const houseStanding = publishedState.data.standings.find((standing) => standing.house === house);
+  assert.equal(houseStanding.points, 16);
+  assert.equal(houseStanding.gold, 1);
+  assert.equal(houseStanding.silver, 1);
+  assert.equal(houseStanding.bronze, 1);
 
   const submissions = await request("/admin/judge-submissions", { pin: process.env.ADMIN_PIN });
   assert.equal(submissions.data["ath-100m-boys"].judge, "Test Judge");
@@ -238,12 +304,19 @@ test("Supabase persistence writes only tables changed since the loaded snapshot"
     audit_logs: [],
   };
   const writes = [];
+  let simulateOneTimeout = true;
   process.env.SUPABASE_URL = "https://supabase.example.test";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role";
   globalThis.fetch = async (input, options = {}) => {
     const table = new URL(String(input)).pathname.split("/").pop();
     const method = options.method || "GET";
     if (method === "GET") return new Response(JSON.stringify(tableRows[table] || []), { status: 200 });
+    if (method === "POST" && table === "tournament_config" && simulateOneTimeout) {
+      simulateOneTimeout = false;
+      const timeout = new TypeError("fetch failed");
+      timeout.cause = Object.assign(new Error("connect timeout"), { code: "UND_ERR_CONNECT_TIMEOUT" });
+      throw timeout;
+    }
     writes.push({ table, method });
     return new Response(null, { status: 204 });
   };

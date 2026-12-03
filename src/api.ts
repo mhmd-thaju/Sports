@@ -362,31 +362,42 @@ function handleLocalDbFallback(
   // POST /api/admin/event
   if (path === "/admin/event") {
     const { id, name, category, gender, type, points } = body || {};
-    if (!name || !String(name).trim()) throw new Error("Event name is required");
-    const validCategory = category === "Games" ? "Games" : "Athletics";
-    const validGender = String(gender).toLowerCase().includes("girl") || String(gender).toLowerCase().includes("women") ? "Girls" : "Boys";
-    const standard = SPORTSITEM_EVENTS.find((e) => e.id === id) ||
-      SPORTSITEM_EVENTS.find((e) =>
-        e.name.toLowerCase() === String(name).trim().toLowerCase() &&
-        e.category === validCategory &&
-        e.gender === validGender
-      );
-    if (!standard) throw new Error("Only the events listed in Sportsitem.txt can be added");
+    const eventName = String(name || "").trim();
+    if (!eventName) throw new Error("Event name is required");
+    if (!["Athletics", "Games"].includes(category)) throw new Error("Choose Athletics or Games as the event category");
+    if (!["Boys", "Girls", "Mixed"].includes(gender)) throw new Error("Choose a valid event division");
+    const validCategory: EventItem["category"] = category === "Games" ? "Games" : "Athletics";
+    const validGender: EventItem["gender"] = gender === "Girls" || gender === "Mixed" ? gender : "Boys";
+    const existing = id ? db.events.find((event) => event.id === String(id)) : null;
+    const slug = eventName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const eventId = existing?.id || `${validCategory === "Games" ? "game" : "ath"}-${slug || crypto.randomUUID()}-${validGender.toLowerCase()}`;
+    if (!existing && db.events.some((event) => event.id === eventId)) {
+      throw new Error("An event with a similar name and division already exists");
+    }
+    if (db.events.some((event) =>
+      event.id !== eventId &&
+      event.name.toLowerCase() === eventName.toLowerCase() &&
+      event.category === validCategory &&
+      event.gender === validGender
+    )) {
+      throw new Error("An event with this name and division already exists");
+    }
     const eventPoints =
       Array.isArray(points) && points.length >= 3
         ? points.map(Number)
         : db.config.categoryPoints?.[validCategory] || (validCategory === "Games" ? [10, 6, 0] : [5, 3, 1]);
 
-    const existingIndex = db.events.findIndex((e) => e.id === standard.id);
-    const eventId = standard.id;
+    const standard = SPORTSITEM_EVENTS.find((event) => event.id === eventId);
+    const existingIndex = db.events.findIndex((event) => event.id === eventId);
 
     const eventObj: EventItem = {
       id: eventId,
-      name: standard.name,
-      category: standard.category,
-      gender: standard.gender,
-      type: type || standard.type,
+      name: standard?.name || eventName,
+      category: standard?.category || validCategory,
+      gender: standard?.gender || validGender,
+      type: type || existing?.type || (validCategory === "Games" ? "team" : "track"),
       points: eventPoints,
+      ...(existing?.registrationOpen === false ? { registrationOpen: false } : {}),
     };
 
     if (existingIndex >= 0) {
@@ -535,7 +546,8 @@ function handleLocalDbFallback(
         .map((item) => item.reg);
     }
     if (!places.length) throw new Error("No judge submission or podium positions are available to publish");
-    if (event.category === "Games" || isRelayEvent(event)) {
+    const isTeamEvent = event.category === "Games" || isRelayEvent(event);
+    if (isTeamEvent) {
       places = places.map((place) =>
         db.regs.find((registration) => registration.eventId === eid && registration.reg.trim().toUpperCase() === place.toUpperCase())?.house ||
         db.config.houses.find((house) => house.toUpperCase() === place.toUpperCase()) ||
@@ -543,7 +555,7 @@ function handleLocalDbFallback(
       );
     }
     places = places.map((place) => String(place).trim().toUpperCase()).filter(Boolean);
-    if (new Set(places).size !== places.length) throw new Error("Each podium position must be assigned to a different participant or team");
+    if (!isTeamEvent && new Set(places).size !== places.length) throw new Error("Each podium position must be assigned to a different participant or team");
     const validEntries = getLocalJudgeEntries(db, eid);
     const entryIds = new Set(validEntries.map((entry) => entry.reg.toUpperCase()));
     if (places.some((place) => !entryIds.has(place.toUpperCase()))) throw new Error("Choose registered participants or teams for the podium");
@@ -585,9 +597,16 @@ function handleLocalDbFallback(
     requireLocalJudge(pin);
     const entries = getLocalJudgeEntries(db, eid);
     const submission = db.judgeSubmissions[eid] || null;
-    const positions = new Map((submission?.positions || []).map((item) => [item.reg, item.position]));
+    const positions = new Map<string, number[]>();
+    for (const item of submission?.positions || []) {
+      positions.set(item.reg, [...(positions.get(item.reg) || []), item.position]);
+    }
     return {
-      entries: entries.map((entry) => ({ ...entry, position: positions.get(entry.reg) || "" })),
+      entries: entries.map((entry) => ({
+        ...entry,
+        position: positions.get(entry.reg)?.[0] || "",
+        positions: positions.get(entry.reg) || [],
+      })),
       submission,
       published: Boolean(db.results[eid]),
     };
@@ -599,10 +618,13 @@ function handleLocalDbFallback(
     if (db.results[eventId]) throw new Error("This event is already published; ask an admin to unpublish it before resubmitting");
     const entries = getLocalJudgeEntries(db, eventId);
     const event = db.events.find((item) => item.id === eventId);
-    const isGamesEvent = event?.category === "Games";
+    if (!event) throw new Error("Event not found");
+    const isGamesEvent = event.category === "Games";
+    const isTeamEvent = isGamesEvent || isRelayEvent(event);
     if (!entries.length) throw new Error("No registered participants or teams are available to rank");
     const positions = body?.positions;
-    if (!Array.isArray(positions) || (isGamesEvent ? positions.length < 2 || positions.length > Math.min(4, entries.length) : positions.length !== entries.length)) {
+    const maxTeamPositions = isGamesEvent ? 4 : 3;
+    if (!Array.isArray(positions) || (isTeamEvent ? positions.length < 2 || positions.length > maxTeamPositions : positions.length !== entries.length)) {
       throw new Error("Assign a position to every participant or team before submitting");
     }
     const allowed = new Set(entries.map((entry) => entry.reg));
@@ -611,13 +633,13 @@ function handleLocalDbFallback(
     const sequentialGameRanks = [...ranks].sort((a, b) => a - b).every((rank, index) => rank === index + 1);
     if (
       regs.some((reg: string) => !allowed.has(reg)) ||
-      new Set(regs).size !== positions.length ||
-      ranks.some((rank: number) => !Number.isInteger(rank) || rank < 1 || rank > (isGamesEvent ? Math.min(4, entries.length) : entries.length)) ||
+      (!isTeamEvent && new Set(regs).size !== positions.length) ||
+      ranks.some((rank: number) => !Number.isInteger(rank) || rank < 1 || rank > (isTeamEvent ? maxTeamPositions : entries.length)) ||
       new Set(ranks).size !== positions.length ||
-      (isGamesEvent && (!ranks.includes(1) || !ranks.includes(2) || !sequentialGameRanks))
+      (isTeamEvent && (!ranks.includes(1) || !ranks.includes(2) || !sequentialGameRanks))
     ) {
       throw new Error(isGamesEvent
-        ? "Games results require unique 1st and 2nd; optional 3rd and 4th places must be consecutive"
+        ? "Games results require 1st and 2nd; optional 3rd and 4th places must be consecutive"
         : "Positions must rank every listed entry once, from 1 to the number of participants");
     }
     const submission = {
