@@ -134,6 +134,7 @@ export async function api(
     db.config = {
       name: (j as any).name || db.config.name,
       houses: (j as any).houses || db.config.houses,
+      houseLogos: (j as any).houseLogos || db.config.houseLogos,
       maxEventsPerStudent: (j as any).maxEventsPerStudent || 3,
       categories: (j as any).categories || ["Athletics", "Games"],
       genders: (j as any).genders || ["Boys", "Girls"],
@@ -199,6 +200,7 @@ function handleLocalDbFallback(
     return {
       name: db.config.name,
       houses: db.config.houses,
+      houseLogos: db.config.houseLogos,
       maxEventsPerStudent: db.config.maxEventsPerStudent,
       categories: db.config.categories,
       genders: db.config.genders,

@@ -33,6 +33,7 @@ if (STORAGE_BACKEND !== "json" && STORAGE_BACKEND !== "supabase") {
 if (STORAGE_BACKEND === "json") fs.mkdirSync(path.dirname(DB), { recursive: true });
 const CLOUDINARY_GALLERY_FOLDER = "dcas-sports-meet/gallery";
 const CLOUDINARY_REGISTRATION_FOLDER = "dcas-sports-meet/registrations/participants";
+const CLOUDINARY_HOUSE_LOGOS_FOLDER = "dcas-sports-meet/house-logos";
 const pendingRegistrationPhotos = new Map();
 const cloudinaryConfigured = Boolean(
   process.env.CLOUDINARY_CLOUD_NAME &&
@@ -138,6 +139,7 @@ let db = {
   config: {
     name: "DCAS Sports Meet 2026",
     houses: defaultHouses,
+    houseLogos: {},
     maxEventsPerStudent: 3,
     categories: ["Athletics", "Games"],
     genders: ["Boys", "Girls"],
@@ -164,6 +166,9 @@ if (STORAGE_BACKEND === "json" && fs.existsSync(DB)) {
       config: {
         name: disk.config?.name || "DCAS Sports Meet 2026",
         houses: disk.config?.houses || defaultHouses,
+        houseLogos: disk.config?.houseLogos && typeof disk.config.houseLogos === "object"
+          ? disk.config.houseLogos
+          : {},
         maxEventsPerStudent: disk.config?.maxEventsPerStudent || 3,
         categories: disk.config?.categories || ["Athletics", "Games"],
         genders: disk.config?.genders || ["Boys", "Girls"],
@@ -429,6 +434,15 @@ function activityForRequest(q, response) {
   }
   if (method === "POST" && route === "/admin/teams/rename") {
     return { ...currentActor, action: "house_renamed", entityType: "house", summary: "Renamed a house and updated linked records" };
+  }
+  if (method === "POST" && route.startsWith("/admin/house-logo/")) {
+    return {
+      ...currentActor,
+      action: "house_logo_uploaded",
+      entityType: "house",
+      entityId: String(q.params?.house || ""),
+      summary: "Uploaded a house logo",
+    };
   }
   if (method === "POST" && route === "/admin/teams") {
     return { ...currentActor, action: "houses_updated", entityType: "houses", summary: `Updated ${Array.isArray(q.body?.houses) ? q.body.houses.length : 0} house name(s)` };
@@ -1046,8 +1060,10 @@ CREATE TABLE IF NOT EXISTS tournament_config (
   live_day text NOT NULL DEFAULT 'Day 2',
   schedule jsonb NOT NULL DEFAULT '[]'::jsonb,
   featured_winners jsonb NOT NULL DEFAULT '[]'::jsonb,
+  house_logos jsonb NOT NULL DEFAULT '{}'::jsonb,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE tournament_config ADD COLUMN IF NOT EXISTS house_logos jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS houses (
   name text PRIMARY KEY,
@@ -1165,17 +1181,17 @@ GRANT ALL PRIVILEGES ON TABLE tournament_config, houses, captains, events, stude
 
 BEGIN;
 INSERT INTO tournament_config
-  (id, name, max_events_per_student, categories, genders, category_points, default_points, live_day, schedule, featured_winners)
+  (id, name, max_events_per_student, categories, genders, category_points, default_points, live_day, schedule, featured_winners, house_logos)
 VALUES
   ('current', ${quote(c.name || "DCAS Sports Meet 2026")}, ${maxEventsPerStudent},
    ${json(c.categories || ["Athletics", "Games"])}, ${json(c.genders || ["Boys", "Girls"])},
    ${json(c.categoryPoints || defaultCategoryPoints)}, ${numberArray(c.defaultPoints, defaultPoints)},
-   ${quote(c.liveDay || "Day 2")}, ${json(c.schedule || [])}, ${json(c.featuredWinners || [])})
+   ${quote(c.liveDay || "Day 2")}, ${json(c.schedule || [])}, ${json(c.featuredWinners || [])}, ${json(c.houseLogos || {})})
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name, max_events_per_student = EXCLUDED.max_events_per_student,
   categories = EXCLUDED.categories, genders = EXCLUDED.genders, category_points = EXCLUDED.category_points,
   default_points = EXCLUDED.default_points, live_day = EXCLUDED.live_day, schedule = EXCLUDED.schedule,
-  featured_winners = EXCLUDED.featured_winners, updated_at = now();
+  featured_winners = EXCLUDED.featured_winners, house_logos = EXCLUDED.house_logos, updated_at = now();
 `;
 
   houses.forEach((house, index) => {
@@ -1266,6 +1282,7 @@ app.get("/api/config", (_q, s) =>
   s.json({
     name: db.config.name,
     houses: db.config.houses,
+    houseLogos: db.config.houseLogos || {},
     maxEventsPerStudent: db.config.maxEventsPerStudent || 3,
     categories: db.config.categories || ["Athletics", "Games"],
     genders: db.config.genders || ["Boys", "Girls"],
@@ -1460,6 +1477,23 @@ app.post("/api/admin/teams", auth("admin"), async (q, s) => {
   s.json({ ok: true, houses: db.config.houses });
 });
 
+app.post("/api/admin/house-logo/:house", auth("admin"), async (q, s) => {
+  const house = (db.config.houses || []).find((item) => norm(item) === norm(q.params.house));
+  if (!house) return s.status(404).json({ error: "House not found" });
+  if (!requireCloudinary(s)) return;
+
+  let uploaded;
+  try {
+    uploaded = await uploadImageData(String(q.body?.logo || ""), CLOUDINARY_HOUSE_LOGOS_FOLDER);
+  } catch (error) {
+    return bad(s, error.message || "House logo upload failed");
+  }
+  const logo = { url: uploaded.secureUrl, publicId: uploaded.publicId };
+  db.config.houseLogos = { ...(db.config.houseLogos || {}), [house]: logo };
+  await save();
+  s.json({ ok: true, house, logo });
+});
+
 app.post("/api/admin/teams/rename", auth("admin"), async (q, s) => {
   const from = String(q.body?.from || "").trim();
   const to = String(q.body?.to || "").trim();
@@ -1475,6 +1509,10 @@ app.post("/api/admin/teams/rename", auth("admin"), async (q, s) => {
   const oldName = houses[fromIndex];
   if (oldName === to) return s.json({ ok: true, houses });
   db.config.houses = houses.map((house, index) => index === fromIndex ? to : house);
+  if (db.config.houseLogos?.[oldName]) {
+    db.config.houseLogos = { ...db.config.houseLogos, [to]: db.config.houseLogos[oldName] };
+    delete db.config.houseLogos[oldName];
+  }
   db.regs = db.regs.map((registration) =>
     norm(registration.house) === norm(oldName) ? { ...registration, house: to } : registration
   );

@@ -217,6 +217,7 @@ export async function loadSupabaseDatabase() {
       liveDay: configRow.live_day,
       schedule: configRow.schedule || [],
       featuredWinners: configRow.featured_winners || [],
+      houseLogos: configRow.house_logos || {},
     },
     events: events.map((event) => ({
       id: event.id,

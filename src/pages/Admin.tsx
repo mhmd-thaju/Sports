@@ -73,6 +73,7 @@ function Panel({ pin }: { pin: string }) {
   const [teamsList, setTeamsList] = useState<string[] | null>(null);
   const [newTeamInput, setNewTeamInput] = useState("");
   const [teamRename, setTeamRename] = useState<{ from: string; name: string } | null>(null);
+  const [uploadingHouseLogo, setUploadingHouseLogo] = useState<string | null>(null);
   const [captainsList, setCaptainsList] = useState<any[] | null>(null);
   const [captainsLoaded, setCaptainsLoaded] = useState(false);
   const [galleryCaption, setGalleryCaption] = useState("");
@@ -376,6 +377,35 @@ function Panel({ pin }: { pin: string }) {
       } catch (e: any) {
         flash(e.message, true);
       }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const uploadHouseLogo = (house: string, file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      flash("Choose an image file", true);
+      return;
+    }
+    if (file.size > 2_500_000) {
+      flash("Choose an image smaller than 2.5 MB", true);
+      return;
+    }
+    setUploadingHouseLogo(house);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        await api(`/admin/house-logo/${encodeURIComponent(house)}`, { logo: String(reader.result || "") }, pin);
+        flash(`${house} logo uploaded ✓`);
+      } catch (e: any) {
+        flash(e.message, true);
+      } finally {
+        setUploadingHouseLogo(null);
+      }
+    };
+    reader.onerror = () => {
+      setUploadingHouseLogo(null);
+      flash("Could not read the selected image", true);
     };
     reader.readAsDataURL(file);
   };
@@ -1206,7 +1236,7 @@ function Panel({ pin }: { pin: string }) {
         <div style={{ maxWidth: "600px" }}>
           <h3>Team / House Management</h3>
           <p className="muted" style={{ marginBottom: "16px" }}>
-            Rename existing teams or create new ones for this sports meet. All registrations and points calculations will reflect these names immediately.
+            Rename or add houses and upload a logo for each one. The winning house’s logo is used as the default image on event winner cards.
           </p>
 
           <div className="card" style={{ background: "#f8fafc" }}>
@@ -1214,44 +1244,72 @@ function Panel({ pin }: { pin: string }) {
             {currentTeams.map((team, idx) => {
               const isRenaming = teamRename?.from === team;
               return (
-                <div className="team-item" key={team}>
-                  <span className="badge navy" style={{ width: "30px", justifyContent: "center" }}>
-                    {idx + 1}
-                  </span>
-                  {isRenaming ? (
-                    <input
-                      value={teamRename?.name || ""}
-                      onChange={(e) => setTeamRename((current) => current ? { ...current, name: e.target.value } : current)}
-                      placeholder="New house name"
-                      style={{ margin: 0 }}
-                      aria-label={`New name for ${team}`}
-                    />
-                  ) : (
-                    <strong style={{ flex: 1 }}>{team}</strong>
-                  )}
-                  {isRenaming ? (
-                    <>
-                      <button className="btn sm" onClick={() => void saveTeamRename()}>Save</button>
-                      <button className="btn sm ghost" onClick={() => setTeamRename(null)}>Cancel</button>
-                    </>
-                  ) : (
+                <div key={team}>
+                  <div className="team-item">
+                    <span className="badge navy" style={{ width: "30px", justifyContent: "center" }}>
+                      {idx + 1}
+                    </span>
+                    {isRenaming ? (
+                      <input
+                        value={teamRename?.name || ""}
+                        onChange={(e) => setTeamRename((current) => current ? { ...current, name: e.target.value } : current)}
+                        placeholder="New house name"
+                        style={{ margin: 0 }}
+                        aria-label={`New name for ${team}`}
+                      />
+                    ) : (
+                      <strong style={{ flex: 1 }}>{team}</strong>
+                    )}
+                    {isRenaming ? (
+                      <>
+                        <button className="btn sm" onClick={() => void saveTeamRename()}>Save</button>
+                        <button className="btn sm ghost" onClick={() => setTeamRename(null)}>Cancel</button>
+                      </>
+                    ) : (
+                      <button
+                        className="btn sm ghost"
+                        disabled={Boolean(teamRename) || teamsList !== null}
+                        onClick={() => setTeamRename({ from: team, name: team })}
+                        title={teamsList !== null ? "Save team-list changes before renaming a house" : "Rename house"}
+                      >
+                        Rename
+                      </button>
+                    )}
                     <button
-                      className="btn sm ghost"
-                      disabled={Boolean(teamRename) || teamsList !== null}
-                      onClick={() => setTeamRename({ from: team, name: team })}
-                      title={teamsList !== null ? "Save team-list changes before renaming a house" : "Rename house"}
+                      className="btn sm danger"
+                      disabled={Boolean(teamRename)}
+                      onClick={() => handleRemoveTeam(idx)}
+                      title="Remove team"
                     >
-                      Rename
+                      ✕
                     </button>
+                  </div>
+                  {!isRenaming && (
+                    <div className="flex items-center gap-3" style={{ margin: "0 0 12px 40px" }}>
+                      {cfg.houseLogos?.[team]?.url ? (
+                        <img
+                          src={cfg.houseLogos[team].url}
+                          alt={`${team} house logo`}
+                          style={{ width: "40px", height: "40px", objectFit: "contain", borderRadius: "6px", background: "#fff" }}
+                        />
+                      ) : (
+                        <span className="muted" style={{ fontSize: "0.85rem" }}>No logo uploaded</span>
+                      )}
+                      <label className="btn sm ghost" style={{ margin: 0, cursor: uploadingHouseLogo === team ? "wait" : "pointer" }}>
+                        {uploadingHouseLogo === team ? "Uploading…" : cfg.houseLogos?.[team]?.url ? "Change logo" : "Upload logo"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: "none" }}
+                          disabled={Boolean(teamRename) || teamsList !== null || Boolean(uploadingHouseLogo)}
+                          onChange={(e) => {
+                            uploadHouseLogo(team, e.target.files?.[0]);
+                            e.currentTarget.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
                   )}
-                  <button
-                    className="btn sm danger"
-                    disabled={Boolean(teamRename)}
-                    onClick={() => handleRemoveTeam(idx)}
-                    title="Remove team"
-                  >
-                    ✕
-                  </button>
                 </div>
               );
             })}

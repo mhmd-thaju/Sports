@@ -189,6 +189,7 @@ export function createPayload(database) {
       live_day: config.liveDay || "Day 2",
       schedule: config.schedule || [],
       featured_winners: config.featuredWinners || [],
+      house_logos: config.houseLogos || {},
     }],
     houses: houses.map((name, display_order) => ({ name, display_order })),
     events: migrationEvents,

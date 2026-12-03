@@ -13,8 +13,10 @@ create table if not exists tournament_config (
   live_day text not null default 'Day 2',
   schedule jsonb not null default '[]'::jsonb,
   featured_winners jsonb not null default '[]'::jsonb,
+  house_logos jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
+alter table tournament_config add column if not exists house_logos jsonb not null default '{}'::jsonb;
 
 create table if not exists houses (
   name text primary key,

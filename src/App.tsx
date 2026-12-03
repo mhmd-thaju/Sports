@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from "react";
-import Home from "./pages/Home";
+import Home, { EventsPage, WinnersPage } from "./pages/Home";
 import Register from "./pages/Register";
 import Results from "./pages/Results";
 import Points from "./pages/Points";
@@ -11,7 +11,7 @@ import MediaUpload from "./pages/MediaUpload";
 import Animation from "./pages/Animation";
 import { getPendingApiRequests } from "./api";
 
-const pages: Record<string, ComponentType> = { "": Home, register: Register, results: Results, points: Points, judge: Judge, admin: Admin, poster: Poster, gallery: Gallery, "media-upload": MediaUpload, animation: Animation };
+const pages: Record<string, ComponentType> = { "": Home, events: EventsPage, winners: WinnersPage, register: Register, results: Results, points: Points, judge: Judge, admin: Admin, poster: Poster, gallery: Gallery, "media-upload": MediaUpload, animation: Animation };
 const current = () => location.hash
   ? location.hash.replace(/^#\/?/, "")
   : location.pathname.replace(/^\/+|\/+$/g, "");
@@ -27,7 +27,9 @@ export default function App() {
   return (
     <>
       <ApiLoadingIndicator />
-      {route === "" || route === "animation" ? <Page /> : <div className="page"><a className="back" href="#/">← DCAS Sports Meet</a><Page /></div>}
+      {route === "" || route === "animation" || route === "events" || route === "winners"
+        ? <Page />
+        : <div className="page"><a className="back" href="#/">← DCAS Sports Meet</a><Page /></div>}
     </>
   );
 }

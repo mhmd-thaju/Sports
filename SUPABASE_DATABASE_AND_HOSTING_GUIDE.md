@@ -38,8 +38,10 @@ create table if not exists tournament_config (
   live_day text not null default 'Day 2',
   schedule jsonb not null default '[]'::jsonb,
   featured_winners jsonb not null default '[]'::jsonb,
+  house_logos jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
+alter table tournament_config add column if not exists house_logos jsonb not null default '{}'::jsonb;
 
 create table if not exists houses (
   name text primary key,
@@ -194,10 +196,11 @@ The server loads the normalized tables into its in-memory state when it starts a
 - Save and retrieve judge submissions.
 - Publish/unpublish results and calculate house standings from published places.
 - Add/list/delete gallery photo metadata.
+- Store each house logo's Cloudinary URL and public ID in `tournament_config.house_logos`.
 - Store activity events in `audit_logs` and expose them only through an authorized Admin API.
 - Import/export database data without exposing service credentials.
 
-Admins can add Athletics and Games events; custom events are stored in the `events` table. Use the Admin Teams panel's **Rename** action to update a house and its linked participant, captain, result, and judge records together. Games judge submissions may assign multiple distinct places to one house/team. These features use the existing schema and do not require a migration.
+Admins can add Athletics and Games events; custom events are stored in the `events` table. Use the Admin Teams panel to upload a logo for each house; the image is stored in Cloudinary's `dcas-sports-meet/house-logos` folder and its URL is saved in `tournament_config.house_logos`. The server needs the Cloudinary credentials described in the Cloudinary guide. Use the Admin Teams panel's **Rename** action to update a house and its linked participant, captain, result, judge records, and logo key together. Games judge submissions may assign multiple distinct places to one house/team.
 
 Supabase is the configured runtime source of truth; the JSON file is not a fallback when Supabase mode is selected. Public and protected API reads use the state loaded from Supabase, and writes are persisted to Supabase. Transient connection failures are retried, but persistent timeouts must be resolved at the deployment/database level: verify the project is active, the server's `SUPABASE_URL` targets it, and the API host can make outbound HTTPS connections. Failed writes are reported as errors and are not treated as successful local-only saves.
 
@@ -226,7 +229,7 @@ Map the data as follows:
 
 | JSON data | Supabase destination |
 |---|---|
-| `config` name, limits, categories, genders, point settings, live day, schedule, featured winners | One `tournament_config` row |
+| `config` name, limits, categories, genders, point settings, live day, schedule, featured winners, house logos | One `tournament_config` row |
 | `config.houses` | `houses` |
 | `events` | `events` |
 | Distinct participant identity from `regs` | `students` |

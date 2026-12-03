@@ -67,6 +67,11 @@ export interface ScheduleItem {
   location: string;
 }
 
+export interface HouseLogo {
+  url: string;
+  publicId?: string;
+}
+
 export interface FeaturedWinner {
   id: string;
   event: string;
@@ -91,6 +96,7 @@ export interface TournamentDb {
   config: {
     name: string;
     houses: string[];
+    houseLogos: Record<string, HouseLogo>;
     maxEventsPerStudent: number;
     categories: string[];
     genders: string[];
@@ -259,6 +265,7 @@ export function getInitialDb(): TournamentDb {
     config: {
       name: "DCAS Sports Meet 2026",
       houses: INITIAL_HOUSES,
+      houseLogos: {},
       maxEventsPerStudent: 3,
       categories: ["Athletics", "Games"],
       genders: ["Boys", "Girls"],
@@ -298,6 +305,9 @@ export function loadLocalDb(): TournamentDb {
       return parsed;
     }
     parsed.config.captains = Array.isArray(parsed.config.captains) ? parsed.config.captains : [];
+    parsed.config.houseLogos = parsed.config.houseLogos && typeof parsed.config.houseLogos === "object"
+      ? parsed.config.houseLogos
+      : {};
     parsed.config.gallery = Array.isArray(parsed.config.gallery) ? parsed.config.gallery : [];
     parsed.config.liveDay = parsed.config.liveDay || "Day 2";
     parsed.config.schedule = Array.isArray(parsed.config.schedule) ? parsed.config.schedule : [];

@@ -10,6 +10,9 @@ const house = "BCom Co-operation";
 fs.writeFileSync(dbPath, JSON.stringify({
   config: {
     houses: [house],
+    houseLogos: {
+      [house]: { url: "https://res.cloudinary.com/test/logo.png", publicId: "dcas-sports-meet/house-logos/test-logo" },
+    },
     captains: [{ house, name: "Test Captain", username: "test-captain", password: "captain-test-secret" }],
     gallery: [{ id: "test-photo", src: "https://images.example.test/photo.jpg", caption: "Test photo" }],
   },
@@ -270,6 +273,7 @@ test("Supabase persistence writes only tables changed since the loaded snapshot"
       live_day: "Day 2",
       schedule: [],
       featured_winners: [],
+      house_logos: {},
     }],
     houses: [{ name: house, display_order: 0 }],
     captains: [],
@@ -317,7 +321,7 @@ test("Supabase persistence writes only tables changed since the loaded snapshot"
       timeout.cause = Object.assign(new Error("connect timeout"), { code: "UND_ERR_CONNECT_TIMEOUT" });
       throw timeout;
     }
-    writes.push({ table, method });
+    writes.push({ table, method, body: options.body });
     return new Response(null, { status: 204 });
   };
 
@@ -332,6 +336,11 @@ test("Supabase persistence writes only tables changed since the loaded snapshot"
     assert.deepEqual(writes.map(({ table, method }) => ({ table, method })), [
       { table: "tournament_config", method: "POST" },
     ]);
+    database.config.houseLogos = {
+      [house]: { url: "https://res.cloudinary.com/test/logo.png", publicId: "house-logo" },
+    };
+    await persistSupabaseDatabase(database);
+    assert.deepEqual(JSON.parse(writes[1].body)[0].house_logos, database.config.houseLogos);
   } finally {
     globalThis.fetch = savedFetch;
     if (savedUrl === undefined) delete process.env.SUPABASE_URL;
@@ -346,6 +355,9 @@ test("generated Supabase SQL enables RLS and never truncates or exports secrets"
     config: {
       name: "Test Meet",
       houses: [house],
+      houseLogos: {
+        [house]: { url: "https://res.cloudinary.com/test/logo.png", publicId: "house-logo" },
+      },
       gallery: [],
       categoryPoints: { Athletics: [5, 3, 1], Games: [10, 5, 2] },
       defaultPoints: [5, 3, 1],
@@ -380,6 +392,8 @@ test("generated Supabase SQL enables RLS and never truncates or exports secrets"
   assert.match(sql, /REVOKE ALL ON TABLE[\s\S]*FROM anon, authenticated/);
   assert.match(sql, /GRANT ALL PRIVILEGES[\s\S]*TO service_role/);
   assert.match(sql, /INSERT INTO audit_logs/);
+  assert.match(sql, /house_logos/);
+  assert.match(sql, /https:\/\/res\.cloudinary\.com\/test\/logo\.png/);
   assert.match(sql, /Test Judge/);
   assert.doesNotMatch(sql, /TRUNCATE/i);
   assert.doesNotMatch(sql, /Spoofed Judge/);
@@ -394,6 +408,21 @@ test("house captain passwords are persisted as verifiable one-way hashes", () =>
   assert.equal(verifyCaptainPassword("incorrect-password", hash), false);
 });
 
+test("house logos can only be uploaded to a configured house by an admin", async () => {
+  const unauthenticated = await request(`/admin/house-logo/${encodeURIComponent(house)}`, {
+    method: "POST",
+    body: { logo: "data:image/png;base64,abc" },
+  });
+  assert.equal(unauthenticated.response.status, 401);
+
+  const unknownHouse = await request("/admin/house-logo/Unconfigured", {
+    method: "POST",
+    pin: process.env.ADMIN_PIN,
+    body: { logo: "data:image/png;base64,abc" },
+  });
+  assert.equal(unknownHouse.response.status, 404);
+});
+
 test("renaming a house updates participant, captain, result, and judge references", async () => {
   const renamedHouse = "BCom Co-operation New";
   const renamed = await request("/admin/teams/rename", {
@@ -404,6 +433,9 @@ test("renaming a house updates participant, captain, result, and judge reference
   assert.equal(renamed.response.status, 200);
   assert.ok(renamed.data.houses.includes(renamedHouse));
   assert.ok(!renamed.data.houses.includes(house));
+  const config = await request("/config");
+  assert.equal(config.data.houseLogos[renamedHouse].url, "https://res.cloudinary.com/test/logo.png");
+  assert.equal(config.data.houseLogos[house], undefined);
 
   const registrations = await request("/regs", { pin: process.env.ADMIN_PIN });
   assert.ok(registrations.data.filter((row) => row.reg.startsWith("TEST")).every((row) => row.house === renamedHouse));
@@ -421,6 +453,10 @@ test("renaming a house updates participant, captain, result, and judge reference
     [renamedHouse, renamedHouse, renamedHouse]
   );
   assert.ok(JSON.parse(fs.readFileSync(dbPath, "utf8")).config.houses.includes(renamedHouse));
+  assert.equal(
+    JSON.parse(fs.readFileSync(dbPath, "utf8")).config.houseLogos[renamedHouse].publicId,
+    "dcas-sports-meet/house-logos/test-logo"
+  );
 
   const duplicate = await request("/admin/teams/rename", {
     method: "POST",

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { trackGalleryActivity } from "../api";
 import { usePoll } from "../hooks";
 import { SPORTSITEM_EVENTS } from "../localDb";
@@ -137,7 +137,9 @@ function Icon({
   );
 }
 
-function App() {
+type HomeView = "home" | "events" | "winners";
+
+function Home({ view = "home" }: { view?: HomeView }) {
   const s = usePoll("/state", 4000);
   const cfg = usePoll("/config", 5000);
   const galleryData = usePoll<{ photos: any[] }>("/gallery", 5000);
@@ -218,7 +220,7 @@ function App() {
           result: "Winner",
           initials: (first.name || "W").slice(0, 2).toUpperCase(),
           accent: houseColors[first.house] || "#f47b00",
-          picture: first.picture || "",
+          picture: cfg.houseLogos?.[first.house]?.url || first.picture || "",
         });
       }
     }
@@ -235,7 +237,7 @@ function App() {
       initials: String(winner.name || "W").slice(0, 2).toUpperCase(),
       accent: houseColors[winner.house] || "#f47b00",
       result: winner.result || "Winner",
-      picture: winner.picture || matchingResult?.picture || "",
+      picture: winner.picture || cfg.houseLogos?.[winner.house]?.url || matchingResult?.picture || "",
     };
   });
   const displayWinners: DisplayWinner[] = configuredWinners.length ? configuredWinners : liveWinners;
@@ -271,6 +273,12 @@ function App() {
 
   return (
     <main className="min-h-screen overflow-hidden bg-[#f7f8fb] text-[#263948]">
+      {view !== "home" && (
+        <div className="border-b border-[#002656]/10 bg-white px-5 py-4 text-[#002656]">
+          <a href="#/" className="text-sm font-bold">← Back to home</a>
+        </div>
+      )}
+      {view === "home" && (
       <header className="fixed inset-x-0 top-0 z-40 border-b border-[#002656]/10 bg-white/95 text-[#002656] shadow-sm backdrop-blur-xl">
         <div className="h-1 bg-gradient-to-r from-[#e63516] via-[#f47b00] to-[#f6a000]" />
         <div className="mx-auto flex h-20 max-w-[1440px] items-center justify-between px-5 md:px-10">
@@ -338,22 +346,27 @@ function App() {
         </div>
         {menuOpen && (
           <nav className="border-t border-[#002656]/10 bg-white px-5 py-5 md:hidden">
-            {[...(scheduleItems.length ? ["Schedule"] : []), "Events", "Standings", "Winners", "Gallery"].map((item) => (
+            {scheduleItems.length > 0 && (
               <button
-                key={item}
-                onClick={() => scrollTo(item.toLowerCase())}
+                onClick={() => scrollTo("schedule")}
                 className="block w-full border-b border-[#002656]/10 py-4 text-left font-display text-2xl uppercase"
               >
-                {item}
+                Schedule
               </button>
-            ))}
+            )}
+            <a href="#/events" className="block w-full border-b border-[#002656]/10 py-4 text-left font-display text-2xl uppercase">Events</a>
+            <button onClick={() => scrollTo("standings")} className="block w-full border-b border-[#002656]/10 py-4 text-left font-display text-2xl uppercase">Standings</button>
+            <a href="#/winners" className="block w-full border-b border-[#002656]/10 py-4 text-left font-display text-2xl uppercase">Winners</a>
+            <button onClick={() => scrollTo("gallery")} className="block w-full border-b border-[#002656]/10 py-4 text-left font-display text-2xl uppercase">Gallery</button>
             <a href="#/results" className="block w-full border-b border-[#002656]/10 py-4 text-left font-display text-2xl uppercase">Live Results</a>
             <a href="#/points" className="block w-full border-b border-[#002656]/10 py-4 text-left font-display text-2xl uppercase">My Points</a>
             <a href="#/register" className="block w-full py-4 text-left font-display text-2xl uppercase">House Captain Login</a>
           </nav>
         )}
       </header>
+      )}
 
+      {view === "home" && (
       <section
         id="home"
         className="relative flex min-h-[820px] items-end bg-[#002656] pt-20 text-white"
@@ -417,9 +430,14 @@ function App() {
           2026
         </div>
       </section>
+      )}
 
       {/* Official Tournament Games & Athletics Directory */}
-      <section id="events" className="border-t border-[#002656]/10 bg-[#edf1f7] py-24 md:py-32">
+      {(view === "home" || view === "events") && (
+      <section
+        id="events"
+        className={`${view === "home" ? "hidden md:block py-24 md:py-32" : "py-10 md:py-16"} border-t border-[#002656]/10 bg-[#edf1f7]`}
+      >
         <div className="mx-auto max-w-[1440px] px-5 md:px-10">
           <div className="mb-12 flex flex-col justify-between gap-5 md:flex-row md:items-end">
             <div>
@@ -571,8 +589,9 @@ function App() {
           </div>
         </div>
       </section>
+      )}
 
-      {scheduleItems.length > 0 && (
+      {view === "home" && scheduleItems.length > 0 && (
         <section id="schedule" className="bg-[#e9e6df] py-20 md:py-28">
           <div className="mx-auto max-w-[1440px] px-5 md:px-10">
             <div className="grid gap-12 lg:grid-cols-[.7fr_1.3fr] lg:gap-14">
@@ -624,7 +643,8 @@ function App() {
         </section>
       )}
 
-      <section id="standings" className="bg-[#0d2553] py-24 text-white md:py-32">
+      {view === "home" && (
+      <section id="standings" className="bg-[#0d2553] py-14 text-white md:py-32">
         <div className="mx-auto max-w-[1440px] px-5 md:px-10">
           <div className="mb-12 flex flex-col justify-between gap-5 md:flex-row md:items-end">
             <div>
@@ -635,7 +655,7 @@ function App() {
               Updated live ({s?.published || 0} of {cfg?.events?.length || 30} events published). Standings reflect both Athletics & Games points.
             </p>
           </div>
-          <div className="overflow-x-auto">
+          <div className="hidden overflow-x-auto md:block">
             <div className="min-w-[720px]">
               <div className="grid grid-cols-[70px_1fr_repeat(3,90px)_110px] border-b border-white/20 px-4 pb-4 text-[10px] font-bold uppercase tracking-[.2em] text-white/40">
                 <span>Rank</span>
@@ -665,10 +685,45 @@ function App() {
               ))}
             </div>
           </div>
+          <div className="md:hidden">
+            <div className="grid grid-cols-[52px_minmax(0,1fr)_84px] gap-3 border-b border-white/20 pb-3 text-[11px] font-bold uppercase tracking-[.12em] text-white/45">
+              <span>Position</span>
+              <span className="pl-4">House</span>
+              <span className="text-right">Total points</span>
+            </div>
+            {displayStandings.map((team: any) => (
+              <div key={team.house} className="grid grid-cols-[52px_minmax(0,1fr)_84px] items-center gap-3 border-b border-white/15 py-4">
+                <span
+                  className="font-display text-2xl text-white/40"
+                  style={
+                    team.rank === 1
+                      ? { color: "#FFD700", textShadow: "0 0 6px rgba(255, 215, 0, .8), 0 0 14px rgba(255, 215, 0, .55)" }
+                      : team.rank === 2
+                        ? { color: "#E5E7EB", textShadow: "0 0 6px rgba(229, 231, 235, .8), 0 0 14px rgba(229, 231, 235, .5)" }
+                        : team.rank === 3
+                          ? { color: "#CD7F32", textShadow: "0 0 6px rgba(205, 127, 50, .8), 0 0 14px rgba(205, 127, 50, .55)" }
+                          : undefined
+                  }
+                >
+                  {team.rank}
+                </span>
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="h-9 w-1.5 shrink-0 rounded-full" style={{ background: team.color }} />
+                  <strong className="break-words text-sm">{team.house}</strong>
+                </div>
+                <strong className="text-right font-display text-3xl" style={{ color: team.color }}>{team.points}</strong>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
+      )}
 
-      <section id="winners" className="mx-auto max-w-[1440px] px-5 py-24 md:px-10 md:py-32">
+      {(view === "home" || view === "winners") && (
+      <section
+        id="winners"
+        className={`${view === "home" ? "hidden md:block py-24 md:py-32" : "py-10 md:py-16"} mx-auto max-w-[1440px] px-5 md:px-10`}
+      >
         <div className="mb-12 flex flex-col justify-between gap-7 md:flex-row md:items-end">
           <div>
             <p className="eyebrow">Hall of effort</p>
@@ -736,7 +791,10 @@ function App() {
           ))}
         </div>
       </section>
+      )}
 
+      {view === "home" && (
+      <>
       <section id="gallery" className="bg-[#eef2f7] py-24 md:py-32">
         <div className="mx-auto max-w-[1440px] px-5 md:px-10">
           <div className="mb-12 flex items-end justify-between">
@@ -816,13 +874,19 @@ function App() {
             </div>
             <div className="grid grid-cols-2 gap-x-16 gap-y-3 text-sm">
               {[...(scheduleItems.length ? ["Schedule"] : []), "Standings", "Winners", "Gallery"].map((item) => (
-                <button
-                  key={item}
-                  onClick={() => scrollTo(item.toLowerCase())}
-                  className="text-left text-white/60 transition hover:text-white"
-                >
-                  {item}
-                </button>
+                <Fragment key={item}>
+                  <button
+                    onClick={() => scrollTo(item.toLowerCase())}
+                    className={`${item === "Winners" ? "hidden md:block" : ""} text-left text-white/60 transition hover:text-white`}
+                  >
+                    {item}
+                  </button>
+                  {item === "Winners" && (
+                    <a href="#/winners" className="text-left text-white/60 transition hover:text-white md:hidden">
+                      Winners
+                    </a>
+                  )}
+                </Fragment>
               ))}
             </div>
           </div>
@@ -837,8 +901,10 @@ function App() {
           </p>
         </div>
       </footer>
+      </>
+      )}
 
-      {selectedPhoto !== null && (
+      {view === "home" && selectedPhoto !== null && (
         <div
           className="fixed inset-0 z-50 grid place-items-center bg-[#002656]/95 p-4 md:p-12"
           role="dialog"
@@ -871,4 +937,12 @@ function App() {
   );
 }
 
-export default App;
+export function EventsPage() {
+  return <Home view="events" />;
+}
+
+export function WinnersPage() {
+  return <Home view="winners" />;
+}
+
+export default Home;

@@ -1,6 +1,6 @@
 # Cloudinary Setup and Operations
 
-Cloudinary is used for participant photos and the event gallery. The Express server keeps Cloudinary credentials private; registration and Admin gallery uploads go through the server, while the hidden media-team page uses short-lived signed uploads for bulk files.
+Cloudinary is used for participant photos, house logos, and the event gallery. The Express server keeps Cloudinary credentials private; registration, house-logo, and Admin gallery uploads go through the server, while the hidden media-team page uses short-lived signed uploads for bulk files.
 
 ## 1. Cloudinary account and folders
 
@@ -38,6 +38,8 @@ Registration photos use public Cloudinary URLs, as requested. Anyone who obtains
 ## 4. Event gallery and media-team uploads
 
 The Admin gallery upload stores event photos in `dcas-sports-meet/gallery`. The separate full gallery page (`#/gallery`) and homepage tiles use the newest gallery entries. All gallery entries are retained in the app database; the public gallery API returns display fields only and never includes registration photos or Cloudinary credentials. The existing **Our Campus** tile remains separate from event photos.
+
+The Admin Teams panel stores house logos in `dcas-sports-meet/house-logos`. The logo URL and Cloudinary public ID are persisted with tournament configuration and used as the default winner-card image for the winning house.
 
 The media-team page is intentionally absent from navigation. Share this route after deployment:
 
