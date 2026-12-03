@@ -72,6 +72,7 @@ function Panel({ pin }: { pin: string }) {
   // Teams configuration state
   const [teamsList, setTeamsList] = useState<string[] | null>(null);
   const [newTeamInput, setNewTeamInput] = useState("");
+  const [teamRename, setTeamRename] = useState<{ from: string; name: string } | null>(null);
   const [captainsList, setCaptainsList] = useState<any[] | null>(null);
   const [captainsLoaded, setCaptainsLoaded] = useState(false);
   const [galleryCaption, setGalleryCaption] = useState("");
@@ -289,12 +290,6 @@ function Panel({ pin }: { pin: string }) {
     setNewTeamInput("");
   };
 
-  const handleRenameTeam = (idx: number, val: string) => {
-    const updated = [...currentTeams];
-    updated[idx] = val;
-    setTeamsList(updated);
-  };
-
   const handleRemoveTeam = (idx: number) => {
     if (currentTeams.length <= 2) {
       flash("At least two teams are required for the sports meet", true);
@@ -307,7 +302,28 @@ function Panel({ pin }: { pin: string }) {
   const saveTeamsConfig = async () => {
     try {
       await api("/admin/teams", { houses: currentTeams }, pin);
+      setTeamsList(null);
       flash("Team names saved to server database ✓");
+    } catch (e: any) {
+      flash(e.message, true);
+    }
+  };
+
+  const saveTeamRename = async () => {
+    if (!teamRename) return;
+    const name = teamRename.name.trim();
+    if (!name) {
+      flash("House name cannot be empty", true);
+      return;
+    }
+    try {
+      await api("/admin/teams/rename", { from: teamRename.from, to: name }, pin);
+      setTeamRename(null);
+      setTeamsList(null);
+      setCaptainsLoaded(false);
+      setRegistrationDraft((current) => current.house === teamRename.from ? { ...current, house: name } : current);
+      setWinnerDraft((current) => current.house === teamRename.from ? { ...current, house: name } : current);
+      flash(`Renamed "${teamRename.from}" to "${name}" and updated linked records ✓`);
     } catch (e: any) {
       flash(e.message, true);
     }
@@ -1195,26 +1211,50 @@ function Panel({ pin }: { pin: string }) {
 
           <div className="card" style={{ background: "#f8fafc" }}>
             <label style={{ marginBottom: "10px" }}>Active Tournament Teams ({currentTeams.length})</label>
-            {currentTeams.map((team, idx) => (
-              <div className="team-item" key={idx}>
-                <span className="badge navy" style={{ width: "30px", justifyContent: "center" }}>
-                  {idx + 1}
-                </span>
-                <input
-                  value={team}
-                  onChange={(e) => handleRenameTeam(idx, e.target.value)}
-                  placeholder="Team Name"
-                  style={{ margin: 0 }}
-                />
-                <button
-                  className="btn sm danger"
-                  onClick={() => handleRemoveTeam(idx)}
-                  title="Remove team"
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
+            {currentTeams.map((team, idx) => {
+              const isRenaming = teamRename?.from === team;
+              return (
+                <div className="team-item" key={team}>
+                  <span className="badge navy" style={{ width: "30px", justifyContent: "center" }}>
+                    {idx + 1}
+                  </span>
+                  {isRenaming ? (
+                    <input
+                      value={teamRename?.name || ""}
+                      onChange={(e) => setTeamRename((current) => current ? { ...current, name: e.target.value } : current)}
+                      placeholder="New house name"
+                      style={{ margin: 0 }}
+                      aria-label={`New name for ${team}`}
+                    />
+                  ) : (
+                    <strong style={{ flex: 1 }}>{team}</strong>
+                  )}
+                  {isRenaming ? (
+                    <>
+                      <button className="btn sm" onClick={() => void saveTeamRename()}>Save</button>
+                      <button className="btn sm ghost" onClick={() => setTeamRename(null)}>Cancel</button>
+                    </>
+                  ) : (
+                    <button
+                      className="btn sm ghost"
+                      disabled={Boolean(teamRename) || teamsList !== null}
+                      onClick={() => setTeamRename({ from: team, name: team })}
+                      title={teamsList !== null ? "Save team-list changes before renaming a house" : "Rename house"}
+                    >
+                      Rename
+                    </button>
+                  )}
+                  <button
+                    className="btn sm danger"
+                    disabled={Boolean(teamRename)}
+                    onClick={() => handleRemoveTeam(idx)}
+                    title="Remove team"
+                  >
+                    ✕
+                  </button>
+                </div>
+              );
+            })}
 
             <div className="flex-gap" style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid var(--line)" }}>
               <input
@@ -1222,15 +1262,16 @@ function Panel({ pin }: { pin: string }) {
                 value={newTeamInput}
                 onChange={(e) => setNewTeamInput(e.target.value)}
                 style={{ margin: 0, flex: 1 }}
+                disabled={Boolean(teamRename)}
                 onKeyDown={(e) => e.key === "Enter" && handleAddTeam()}
               />
-              <button className="btn sm" onClick={handleAddTeam}>
+              <button className="btn sm" onClick={handleAddTeam} disabled={Boolean(teamRename)}>
                 ➕ Add Team
               </button>
             </div>
 
-            <button className="btn" onClick={saveTeamsConfig} style={{ marginTop: "20px" }}>
-              Save Teams to Local Database
+            <button className="btn" onClick={saveTeamsConfig} style={{ marginTop: "20px" }} disabled={Boolean(teamRename)}>
+              Save Team List
             </button>
           </div>
         </div>

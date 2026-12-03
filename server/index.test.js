@@ -393,3 +393,39 @@ test("house captain passwords are persisted as verifiable one-way hashes", () =>
   assert.ok(verifyCaptainPassword(password, hash));
   assert.equal(verifyCaptainPassword("incorrect-password", hash), false);
 });
+
+test("renaming a house updates participant, captain, result, and judge references", async () => {
+  const renamedHouse = "BCom Co-operation New";
+  const renamed = await request("/admin/teams/rename", {
+    method: "POST",
+    pin: process.env.ADMIN_PIN,
+    body: { from: house, to: renamedHouse },
+  });
+  assert.equal(renamed.response.status, 200);
+  assert.ok(renamed.data.houses.includes(renamedHouse));
+  assert.ok(!renamed.data.houses.includes(house));
+
+  const registrations = await request("/regs", { pin: process.env.ADMIN_PIN });
+  assert.ok(registrations.data.filter((row) => row.reg.startsWith("TEST")).every((row) => row.house === renamedHouse));
+
+  const captains = await request("/admin/captains", { pin: process.env.ADMIN_PIN });
+  assert.ok(captains.data.captains.some((captain) => captain.house === renamedHouse));
+
+  const submissions = await request("/admin/judge-submissions", { pin: process.env.ADMIN_PIN });
+  const teamSubmission = submissions.data["game-house-relay-challenge-boys"];
+  assert.ok(teamSubmission.positions.filter((position) => position.reg === renamedHouse).length >= 2);
+
+  const currentState = await request("/state");
+  assert.deepEqual(
+    currentState.data.results["game-house-relay-challenge-boys"].places.map((place) => place.house),
+    [renamedHouse, renamedHouse, renamedHouse]
+  );
+  assert.ok(JSON.parse(fs.readFileSync(dbPath, "utf8")).config.houses.includes(renamedHouse));
+
+  const duplicate = await request("/admin/teams/rename", {
+    method: "POST",
+    pin: process.env.ADMIN_PIN,
+    body: { from: renamedHouse, to: "BA Economics" },
+  });
+  assert.equal(duplicate.response.status, 400);
+});

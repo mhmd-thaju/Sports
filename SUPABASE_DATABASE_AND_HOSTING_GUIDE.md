@@ -197,7 +197,7 @@ The server loads the normalized tables into its in-memory state when it starts a
 - Store activity events in `audit_logs` and expose them only through an authorized Admin API.
 - Import/export database data without exposing service credentials.
 
-Admins can add Athletics and Games events; custom events are stored in the `events` table. Games judge submissions may assign multiple distinct places to one house/team. This is represented by repeated house names in the results array and does not require a schema migration.
+Admins can add Athletics and Games events; custom events are stored in the `events` table. Use the Admin Teams panel's **Rename** action to update a house and its linked participant, captain, result, and judge records together. Games judge submissions may assign multiple distinct places to one house/team. These features use the existing schema and do not require a migration.
 
 Supabase is the configured runtime source of truth; the JSON file is not a fallback when Supabase mode is selected. Public and protected API reads use the state loaded from Supabase, and writes are persisted to Supabase. Transient connection failures are retried, but persistent timeouts must be resolved at the deployment/database level: verify the project is active, the server's `SUPABASE_URL` targets it, and the API host can make outbound HTTPS connections. Failed writes are reported as errors and are not treated as successful local-only saves.
 

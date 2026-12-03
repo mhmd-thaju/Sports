@@ -427,6 +427,9 @@ function activityForRequest(q, response) {
     const count = Array.isArray(q.body?.publicIds) ? q.body.publicIds.length : 0;
     return { ...currentActor, action: "gallery_batch_uploaded", entityType: "gallery", summary: `Published ${count} gallery photo(s)` };
   }
+  if (method === "POST" && route === "/admin/teams/rename") {
+    return { ...currentActor, action: "house_renamed", entityType: "house", summary: "Renamed a house and updated linked records" };
+  }
   if (method === "POST" && route === "/admin/teams") {
     return { ...currentActor, action: "houses_updated", entityType: "houses", summary: `Updated ${Array.isArray(q.body?.houses) ? q.body.houses.length : 0} house name(s)` };
   }
@@ -1453,6 +1456,48 @@ app.post("/api/admin/teams", auth("admin"), async (q, s) => {
   const cleaned = houses.map((h) => String(h || "").trim()).filter(Boolean);
   if (!cleaned.length) return bad(s, "Team names cannot be empty");
   db.config.houses = [...new Set(cleaned)];
+  await save();
+  s.json({ ok: true, houses: db.config.houses });
+});
+
+app.post("/api/admin/teams/rename", auth("admin"), async (q, s) => {
+  const from = String(q.body?.from || "").trim();
+  const to = String(q.body?.to || "").trim();
+  const houses = db.config.houses || [];
+  const fromIndex = houses.findIndex((house) => house.toLowerCase() === from.toLowerCase());
+  if (!from) return bad(s, "Select a house to rename");
+  if (!to) return bad(s, "Enter a new house name");
+  if (fromIndex < 0) return s.status(404).json({ error: "House not found" });
+  if (houses.some((house, index) => index !== fromIndex && house.toLowerCase() === to.toLowerCase())) {
+    return bad(s, "A house with this name already exists");
+  }
+
+  const oldName = houses[fromIndex];
+  if (oldName === to) return s.json({ ok: true, houses });
+  db.config.houses = houses.map((house, index) => index === fromIndex ? to : house);
+  db.regs = db.regs.map((registration) =>
+    norm(registration.house) === norm(oldName) ? { ...registration, house: to } : registration
+  );
+  db.config.captains = (db.config.captains || []).map((captain) =>
+    norm(captain.house) === norm(oldName) ? { ...captain, house: to } : captain
+  );
+  db.config.featuredWinners = (db.config.featuredWinners || []).map((winner) =>
+    norm(winner.house) === norm(oldName) ? { ...winner, house: to } : winner
+  );
+  for (const [eventId, event] of db.events.map((event) => [event.id, event])) {
+    if (event.category !== "Games" && !isRelayEvent(event)) continue;
+    const result = db.results[eventId];
+    if (Array.isArray(result?.places)) {
+      result.places = result.places.map((place) => norm(place) === norm(oldName) ? to : place);
+    }
+    const submission = db.judgeSubmissions[eventId];
+    if (Array.isArray(submission?.positions)) {
+      submission.positions = submission.positions.map((position) =>
+        norm(position.reg) === norm(oldName) ? { ...position, reg: to } : position
+      );
+    }
+  }
+
   await save();
   s.json({ ok: true, houses: db.config.houses });
 });
