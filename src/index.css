@@ -3,7 +3,7 @@
 
 @font-face {
   font-family: "Sporty Pro Bold Inline";
-  src: url("/fonts/SportyPro-BoldInlineXP.otf") format("opentype");
+  src: url("./assets/fonts/SportyPro-BoldInlineXP.otf") format("opentype");
   font-style: normal;
   font-weight: 700;
   font-display: swap;
