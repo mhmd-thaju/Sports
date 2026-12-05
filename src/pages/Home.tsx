@@ -294,7 +294,7 @@ function Home({ view = "home" }: { view?: HomeView }) {
             />
             <span className="hidden border-l border-[#002656]/15 pl-4 sm:block">
               <span className="block text-[10px] font-extrabold uppercase leading-tight tracking-[.18em] text-[#f47b00]">
-                Annual Sports & Games Meet 2026-27
+                Athlora Annual Sports & Games Meet 2026-27
               </span>
               <span className="mt-1 block text-xs font-semibold text-[#002656]/55">DCAS 2026</span>
             </span>
@@ -386,10 +386,8 @@ function Home({ view = "home" }: { view?: HomeView }) {
                 Duxford College for Advanced Studies
               </span>
             </div>
-            <h1 className="font-display text-[clamp(5rem,13vw,11rem)] leading-[.74] uppercase tracking-[-.025em]">
-              Rise. Run.
-              <br />
-              <span className="text-[#f47b00]">Reign.</span>
+            <h1 className="athlora-title text-[clamp(4.5rem,10vw,9rem)] leading-[.9] uppercase tracking-[.02em]">
+              ATHLORA
             </h1>
             <div className="mt-10 flex flex-col gap-7 md:flex-row md:items-end md:justify-between">
               <p className="max-w-xl text-base leading-7 text-white/65 md:text-lg">

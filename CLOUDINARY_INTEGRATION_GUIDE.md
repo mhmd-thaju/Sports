@@ -44,7 +44,7 @@ The Admin Teams panel stores house logos in `dcas-sports-meet/house-logos`. The 
 The media-team page is intentionally absent from navigation. Share this route after deployment:
 
 ```text
-https://YOUR-PROJECT-DOMAIN/#/media-upload
+https://YOUR-PROJECT-DOMAIN/  
 ```
 
 Share the `MEDIA_UPLOAD_PASSWORD` with the media team through a separate channel. After password login, the server grants an in-memory session that expires after eight hours. Upload batches support up to 20 images (maximum 20 MB each), with up to three concurrent uploads. The server signs each upload for the fixed gallery folder, verifies it with Cloudinary, and only then adds its public URL and metadata to the gallery. The API secret never reaches the browser. Signing in again is required after a server restart.
