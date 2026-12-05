@@ -81,6 +81,9 @@
 *.woff2              filter=lfs diff=lfs merge=lfs -text
 *.eot                filter=lfs diff=lfs merge=lfs -text
 
+# Keep the personal-use hero font in the frontend bundle, not as an LFS pointer.
+src/assets/fonts/SportyPro-BoldInlineXP.otf -filter -diff -merge -text
+
 # ---------------------------------------------------------------------------
 # Data & Machine Learning
 # ---------------------------------------------------------------------------
